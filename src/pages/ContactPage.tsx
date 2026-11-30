@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import {
   Calendar,
   CheckCircle2,
@@ -20,6 +22,12 @@ import type { SeatingZone } from '../types';
 
 const TIME_SLOTS = ['17:30', '18:30', '19:30', '20:00', '20:30', '21:30'];
 const SEATING_ZONES: SeatingZone[] = ['glavna-sala', 'terasa', 'chefov-stol'];
+const VATRA_SOL_COORDS: [number, number] = [45.8114, 15.9752];
+const LANDMARK_COORDS: [number, number][] = [
+  [45.8124, 15.9742], // Cvjetni trg
+  [45.8104, 15.9783], // Park Zrinjevac
+  [45.8121, 15.9731], // Garaža Cvjetni
+];
 
 export const ContactPage: React.FC = () => {
   const { language, user, submitReservation, showToast } = useApp();
@@ -47,8 +55,106 @@ export const ContactPage: React.FC = () => {
   const [inqMessage, setInqMessage] = useState('');
   const [inquirySent, setInquirySent] = useState(false);
 
-  // Interactive neighborhood map landmark selection
-  const [selectedLandmark, setSelectedLandmark] = useState<number>(0);
+  // Interactive neighborhood map landmark selection & Leaflet refs
+  const [selectedLandmark, setSelectedLandmark] = useState<number | null>(null);
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapInstanceRef = useRef<L.Map | null>(null);
+  const mainMarkerRef = useRef<L.Marker | null>(null);
+  const landmarkMarkersRef = useRef<L.CircleMarker[]>([]);
+
+  useEffect(() => {
+    if (!mapContainerRef.current || mapInstanceRef.current) return;
+
+    const map = L.map(mapContainerRef.current, {
+      center: VATRA_SOL_COORDS,
+      zoom: 16,
+      scrollWheelZoom: false,
+      zoomControl: true,
+    });
+
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution:
+        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      maxZoom: 19,
+    }).addTo(map);
+
+    const vatraIcon = L.divIcon({
+      className: 'vatra-leaflet-pin',
+      html: `
+        <div style="position:relative;display:inline-flex;align-items:center;gap:6px;transform:translate(-50%,-100%);padding:6px 12px;border-radius:9999px;background:linear-gradient(135deg,#ff242e 0%,#b80d16 100%);color:#ffffff;font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:12px;white-space:nowrap;border:1px solid rgba(255,255,255,0.3);box-shadow:0 10px 24px rgba(0,0,0,0.65);">
+          <span style="width:7px;height:7px;border-radius:9999px;background:#ffb400;display:inline-block;"></span>
+          <span>Vatra &amp; Sol</span>
+        </div>
+      `,
+      iconSize: [0, 0],
+      iconAnchor: [0, 0],
+      popupAnchor: [0, -34],
+    });
+
+    const mainMarker = L.marker(VATRA_SOL_COORDS, { icon: vatraIcon }).addTo(map);
+    mainMarkerRef.current = mainMarker;
+
+    const landmarkMarkers = LANDMARK_COORDS.map((coords) =>
+      L.circleMarker(coords, {
+        radius: 6,
+        color: '#ffb400',
+        weight: 2,
+        fillColor: '#151515',
+        fillOpacity: 0.9,
+      }).addTo(map)
+    );
+    landmarkMarkersRef.current = landmarkMarkers;
+    mapInstanceRef.current = map;
+
+    return () => {
+      map.remove();
+      mapInstanceRef.current = null;
+      mainMarkerRef.current = null;
+      landmarkMarkersRef.current = [];
+    };
+  }, []);
+
+  useEffect(() => {
+    const popupTitle =
+      language === 'hr' ? 'Vatra &amp; Sol • Zagreb' : 'Vatra &amp; Sol • Zagreb';
+    const popupAddress = 'Ulica Nikole Tesle 14, 10000 Zagreb';
+
+    if (mainMarkerRef.current) {
+      mainMarkerRef.current.bindPopup(
+        `<div style="font-family:'Plus Jakarta Sans',sans-serif;min-width:170px;padding:2px 0;">
+          <div style="font-family:'Playfair Display',Georgia,serif;font-size:14px;font-weight:700;color:#ffffff;margin-bottom:3px;">${popupTitle}</div>
+          <div style="font-size:12px;color:#bdbdbd;">${popupAddress}</div>
+        </div>`
+      );
+    }
+
+    landmarkMarkersRef.current.forEach((marker, idx) => {
+      const label = tr.mapLandmarks[idx];
+      if (!label) return;
+      marker.bindPopup(
+        `<div style="font-family:'Plus Jakarta Sans',sans-serif;font-size:12px;font-weight:600;color:#ffb400;">${label}</div>`
+      );
+    });
+  }, [language, tr.mapLandmarks]);
+
+  const handleSelectLandmark = (idx: number) => {
+    setSelectedLandmark(idx);
+    const map = mapInstanceRef.current;
+    const coords = LANDMARK_COORDS[idx];
+    if (map && coords) {
+      map.panTo(coords, { animate: true });
+      landmarkMarkersRef.current[idx]?.openPopup();
+    }
+  };
+
+  const handleCenterOnRestaurant = () => {
+    setSelectedLandmark(null);
+    const map = mapInstanceRef.current;
+    if (map) {
+      map.setView(VATRA_SOL_COORDS, 16, { animate: true });
+      mainMarkerRef.current?.openPopup();
+    }
+  };
 
   useEffect(() => {
     if (user) {
@@ -91,12 +197,6 @@ export const ContactPage: React.FC = () => {
     setInqSubject('');
     setInqMessage('');
   };
-
-  const landmarkPositions = [
-    { top: '26%', left: '22%' },
-    { top: '64%', left: '72%' },
-    { top: '34%', left: '76%' },
-  ];
 
   return (
     <div className="relative pb-24">
@@ -552,120 +652,32 @@ export const ContactPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Stylized Dark Interactive Neighborhood Map Card */}
+            {/* Real Interactive Leaflet Map Card (Zagreb Donji Grad) */}
             <div className="card-luxury overflow-hidden rounded-3xl">
-              <div className="relative h-56 w-full overflow-hidden border-b border-white/10 bg-[#131313]">
-                {/* Architectural Zagreb Lower Town Street Grid */}
-                <svg
-                  viewBox="0 0 400 220"
-                  className="h-full w-full opacity-55"
-                  aria-hidden="true"
-                >
-                  <defs>
-                    <pattern
-                      id="zagreb-grid"
-                      width="40"
-                      height="40"
-                      patternUnits="userSpaceOnUse"
-                    >
-                      <path
-                        d="M 40 0 L 0 0 0 40"
-                        fill="none"
-                        stroke="rgba(255,255,255,0.06)"
-                        strokeWidth="1"
-                      />
-                    </pattern>
-                  </defs>
-                  <rect width="400" height="220" fill="url(#zagreb-grid)" />
-                  {/* Main avenues */}
-                  <line
-                    x1="20"
-                    y1="112"
-                    x2="380"
-                    y2="104"
-                    stroke="rgba(255,255,255,0.22)"
-                    strokeWidth="4"
-                  />
-                  <line
-                    x1="196"
-                    y1="12"
-                    x2="202"
-                    y2="208"
-                    stroke="rgba(255,255,255,0.16)"
-                    strokeWidth="3"
-                  />
-                  <line
-                    x1="65"
-                    y1="40"
-                    x2="345"
-                    y2="46"
-                    stroke="rgba(255,255,255,0.12)"
-                    strokeWidth="2"
-                  />
-                  <line
-                    x1="50"
-                    y1="170"
-                    x2="355"
-                    y2="165"
-                    stroke="rgba(255,255,255,0.12)"
-                    strokeWidth="2"
-                  />
-                  {/* Park Zrinjevac soft block */}
-                  <rect
-                    x="275"
-                    y="120"
-                    width="58"
-                    height="72"
-                    rx="8"
-                    fill="rgba(255,180,0,0.06)"
-                    stroke="rgba(255,180,0,0.18)"
-                    strokeWidth="1"
-                  />
-                </svg>
+              <div className="relative h-64 w-full overflow-hidden border-b border-white/10 bg-[#131313] sm:h-72 [&_.leaflet-container]:bg-[#131313] [&_.leaflet-container]:font-sans [&_.leaflet-control-attribution]:!bg-[#151515]/85 [&_.leaflet-control-attribution]:!px-2 [&_.leaflet-control-attribution]:!py-0.5 [&_.leaflet-control-attribution]:!text-[10px] [&_.leaflet-control-attribution]:!text-[#8a8a8a] [&_.leaflet-control-attribution_a]:!text-[#bdbdbd] [&_.leaflet-control-zoom]:!overflow-hidden [&_.leaflet-control-zoom]:!rounded-xl [&_.leaflet-control-zoom]:!border [&_.leaflet-control-zoom]:!border-white/15 [&_.leaflet-control-zoom]:!shadow-lg [&_.leaflet-control-zoom_a]:!border-white/10 [&_.leaflet-control-zoom_a]:!bg-[#1c1c1c]/95 [&_.leaflet-control-zoom_a]:!text-white hover:[&_.leaflet-control-zoom_a]:!bg-[#2a2a2a] hover:[&_.leaflet-control-zoom_a]:!text-[#ffb400] [&_.leaflet-popup-close-button]:!text-[#9e9e9e] hover:[&_.leaflet-popup-close-button]:!text-white [&_.leaflet-popup-content-wrapper]:!rounded-2xl [&_.leaflet-popup-content-wrapper]:!border [&_.leaflet-popup-content-wrapper]:!border-white/15 [&_.leaflet-popup-content-wrapper]:!bg-[#1c1c1c] [&_.leaflet-popup-content-wrapper]:!text-white [&_.leaflet-popup-content-wrapper]:!shadow-2xl [&_.leaflet-popup-tip]:!bg-[#1c1c1c] [&_.leaflet-tile-pane]:brightness-90 [&_.leaflet-tile-pane]:contrast-95 [&_.leaflet-tile-pane]:hue-rotate-180 [&_.leaflet-tile-pane]:invert [&_.leaflet-tile-pane]:saturate-[0.35]">
+                <div
+                  ref={mapContainerRef}
+                  className="h-full w-full"
+                  aria-label={`${tr.mapTitle} — ${tr.mapBadge}`}
+                />
 
-                {/* Top Badge */}
-                <div className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#151515]/90 px-3 py-1 text-[11px] font-semibold text-white backdrop-blur-sm">
+                {/* Top Floating Badge */}
+                <div className="pointer-events-none absolute right-3 top-3 z-[500] inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#151515]/90 px-3 py-1 text-[11px] font-semibold text-white backdrop-blur-sm">
                   <Navigation className="h-3 w-3 text-[#ffb400]" />
                   {tr.mapBadge}
                 </div>
-
-                {/* Central Vatra & Sol Pin */}
-                <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-                  <span className="absolute -inset-3 animate-ping rounded-full bg-[#e51923]/35" />
-                  <div className="relative flex items-center gap-1.5 rounded-full border border-white/25 bg-gradient-to-r from-[#ff242e] to-[#b80d16] px-3 py-1.5 text-[11px] font-bold text-white shadow-lg">
-                    <MapPin className="h-3.5 w-3.5" />
-                    Vatra &amp; Sol
-                  </div>
-                </div>
-
-                {/* Interactive Landmark Pins */}
-                {tr.mapLandmarks.map((landmark, idx) => {
-                  const pos = landmarkPositions[idx] ?? { top: '25%', left: '25%' };
-                  const isActive = selectedLandmark === idx;
-                  return (
-                    <button
-                      key={landmark}
-                      type="button"
-                      onClick={() => setSelectedLandmark(idx)}
-                      style={{ top: pos.top, left: pos.left }}
-                      className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border px-2.5 py-1 text-[10px] font-medium transition-all ${
-                        isActive
-                          ? 'border-[#ffb400] bg-[#ffb400] text-[#151515] shadow-md'
-                          : 'border-white/15 bg-[#1c1c1c]/90 text-white/80 hover:border-white/40 hover:text-white'
-                      }`}
-                    >
-                      {landmark.split('•')[0].trim()}
-                    </button>
-                  );
-                })}
               </div>
 
               <div className="p-5 sm:p-6">
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <h3 className="font-serif text-lg font-bold text-white">
+                    <button
+                      type="button"
+                      onClick={handleCenterOnRestaurant}
+                      className="text-left font-serif text-lg font-bold text-white transition-colors hover:text-[#ffb400]"
+                    >
                       {tr.mapTitle}
-                    </h3>
+                    </button>
                     <p className="mt-1 text-xs leading-relaxed text-[#9e9e9e]">
                       {tr.mapSubtitle}
                     </p>
@@ -679,7 +691,7 @@ export const ContactPage: React.FC = () => {
                       <button
                         key={landmark}
                         type="button"
-                        onClick={() => setSelectedLandmark(idx)}
+                        onClick={() => handleSelectLandmark(idx)}
                         className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
                           isActive
                             ? 'border-[#ffb400]/60 bg-[#ffb400]/15 text-[#ffb400]'
